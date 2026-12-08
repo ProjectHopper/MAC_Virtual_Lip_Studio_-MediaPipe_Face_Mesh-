@@ -1,0 +1,54 @@
+"""All tunable parameters in one place (no magic numbers elsewhere)."""
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_SHADES_PATH = Path(__file__).resolve().parents[2] / "data" / "shades.csv"
+
+
+@dataclass(frozen=True)
+class CameraConfig:
+    index: int = 0
+    width: int = 1280
+    height: int = 720
+    mirror: bool = True
+
+
+@dataclass(frozen=True)
+class TrackerConfig:
+    max_faces: int = 1
+    refine_landmarks: bool = True
+    min_detection_confidence: float = 0.55
+    min_tracking_confidence: float = 0.55
+
+
+@dataclass(frozen=True)
+class YawConfig:
+    smoothing_window: int = 8        # frames in moving average
+    calibration_frames: int = 20     # frames used to learn neutral pose
+    calibration_alpha: float = 0.15  # EMA weight during calibration
+    drift_alpha: float = 0.005       # slow baseline adaptation afterwards
+    min_face_width: float = 0.01     # guard against divide-by-~zero
+
+
+@dataclass(frozen=True)
+class GestureConfig:
+    turn_threshold: float = 0.16     # |delta| needed to trigger
+    return_zone: float = 0.06        # |delta| must fall below this to re-arm
+    cooldown_s: float = 0.9
+
+
+@dataclass(frozen=True)
+class RenderConfig:
+    mask_blur_px: int = 5
+    gloss_strength: float = 0.25
+    gloss_blur_frac: float = 0.35    # gaussian sigma as a fraction of lip height
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    camera: CameraConfig = CameraConfig()
+    tracker: TrackerConfig = TrackerConfig()
+    yaw: YawConfig = YawConfig()
+    gesture: GestureConfig = GestureConfig()
+    render: RenderConfig = RenderConfig()
+    shades_path: Path = DEFAULT_SHADES_PATH
