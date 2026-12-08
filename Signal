@@ -1,0 +1,50 @@
+"""Head-yaw signal: raw estimate -> moving average -> per-user baseline -> delta."""
+from __future__ import annotations
+
+from collections import deque
+
+import numpy as np
+
+from .config import YawConfig
+from .tracking import LEFT_CHEEK, NOSE_TIP, RIGHT_CHEEK
+
+
+def raw_yaw(landmarks: np.ndarray, min_face_width: float) -> float:
+    """Nose offset from cheek midpoint, normalized by face width. 0 = facing camera."""
+    nose_x = landmarks[NOSE_TIP, 0]
+    l_x, r_x = landmarks[LEFT_CHEEK, 0], landmarks[RIGHT_CHEEK, 0]
+    width = abs(r_x - l_x)
+    if width <= min_face_width:
+        return 0.0
+    return float((nose_x - (l_x + r_x) / 2) / width * 2)
+
+
+class YawEstimator:
+    def __init__(self, cfg: YawConfig):
+        self._cfg = cfg
+        self._history: deque[float] = deque(maxlen=cfg.smoothing_window)
+        self._baseline: float | None = None
+        self._frames = 0
+
+    @property
+    def calibration_progress(self) -> float:
+        return min(1.0, self._frames / self._cfg.calibration_frames)
+
+    @property
+    def calibrated(self) -> bool:
+        return self._frames >= self._cfg.calibration_frames
+
+    def update(self, landmarks: np.ndarray) -> float | None:
+        """Returns smoothed yaw minus personal neutral, or None while calibrating."""
+        self._history.append(raw_yaw(landmarks, self._cfg.min_face_width))
+        smooth = sum(self._history) / len(self._history)
+
+        if not self.calibrated:
+            self._frames += 1
+            a = self._cfg.calibration_alpha
+            self._baseline = smooth if self._baseline is None else self._baseline * (1 - a) + smooth * a
+            return None
+
+        a = self._cfg.drift_alpha
+        self._baseline = self._baseline * (1 - a) + smooth * a
+        return smooth - self._baseline
