@@ -1,0 +1,80 @@
+"""Pipeline orchestration: capture -> track -> yaw -> gesture -> render -> display."""
+from __future__ import annotations
+
+import logging
+
+import cv2
+import numpy as np
+
+from .config import AppConfig
+from .gesture import TurnGesture
+from .render import apply_lipstick
+from .shades import load_shades
+from .tracking import FaceTracker
+from .yaw import YawEstimator
+
+log = logging.getLogger("lip_studio")
+WINDOW = "M.A.C Virtual Lip Studio"
+
+
+def _hud(frame: np.ndarray, text: str, y: int, scale: float, color=(255, 255, 255)) -> None:
+    (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
+    cv2.putText(frame, text, ((frame.shape[1] - tw) // 2, y),
+                cv2.FONT_HERSHEY_SIMPLEX, scale, color, 1, cv2.LINE_AA)
+
+
+def run(cfg: AppConfig = AppConfig()) -> None:
+    shades = load_shades(cfg.shades_path)
+    log.info("Loaded %d shades from %s", len(shades), cfg.shades_path)
+
+    cap = cv2.VideoCapture(cfg.camera.index)
+    cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.camera.width)
+    cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
+    if not cap.isOpened():
+        raise RuntimeError("Camera access failed. Check permissions and camera index.")
+
+    tracker = FaceTracker(cfg.tracker)
+    yaw = YawEstimator(cfg.yaw)
+    gesture = TurnGesture(cfg.gesture)
+    current = 0
+
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok:
+                log.warning("Frame read failed; stopping.")
+                break
+            if cfg.camera.mirror:
+                frame = cv2.flip(frame, 1)
+
+            landmarks = tracker.process(frame)
+            if landmarks is None:
+                status = "No face detected"
+            else:
+                delta = yaw.update(landmarks)
+                if delta is None:
+                    status = f"Calibrating {yaw.calibration_progress:.0%}"
+                else:
+                    status = "Face tracked"
+                    current = (current + gesture.update(delta)) % len(shades)
+                frame = apply_lipstick(frame, landmarks, shades[current], cfg.render)
+
+            shade = shades[current]
+            _hud(frame, shade.name, frame.shape[0] - 70, 1.2)
+            _hud(frame, f"{shade.finish}  |  {current + 1:02d}/{len(shades):02d}",
+                 frame.shape[0] - 40, 0.5, (110, 169, 201))
+            cv2.putText(frame, status, (20, 30), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.5, (200, 200, 200), 1, cv2.LINE_AA)
+            cv2.imshow(WINDOW, frame)
+
+            key = cv2.waitKey(1) & 0xFF
+            if key in (27, ord("q")):
+                break
+            if key == 83 or key == ord("d"):    # right arrow / d
+                current = (current + 1) % len(shades)
+            elif key == 81 or key == ord("a"):  # left arrow / a
+                current = (current - 1) % len(shades)
+    finally:
+        tracker.close()
+        cap.release()
+        cv2.destroyAllWindows()
