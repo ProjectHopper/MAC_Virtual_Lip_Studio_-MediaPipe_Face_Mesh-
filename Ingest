@@ -1,0 +1,35 @@
+"""Face-landmark extraction (MediaPipe Face Mesh) -> plain numpy arrays."""
+from __future__ import annotations
+
+import cv2
+import mediapipe as mp
+import numpy as np
+
+from .config import TrackerConfig
+
+# MediaPipe Face Mesh landmark indices
+LIP_OUTER = [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 375, 321, 405, 314, 17, 84, 181, 91, 146]
+LIP_INNER = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95]
+NOSE_TIP, LEFT_CHEEK, RIGHT_CHEEK = 1, 234, 454
+
+
+class FaceTracker:
+    """Returns an (N, 2) float array of normalized (x, y) landmarks, or None."""
+
+    def __init__(self, cfg: TrackerConfig):
+        self._mesh = mp.solutions.face_mesh.FaceMesh(
+            max_num_faces=cfg.max_faces,
+            refine_landmarks=cfg.refine_landmarks,
+            min_detection_confidence=cfg.min_detection_confidence,
+            min_tracking_confidence=cfg.min_tracking_confidence,
+        )
+
+    def process(self, frame_bgr: np.ndarray) -> np.ndarray | None:
+        result = self._mesh.process(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+        if not result.multi_face_landmarks:
+            return None
+        pts = result.multi_face_landmarks[0].landmark
+        return np.array([(p.x, p.y) for p in pts], dtype=np.float32)
+
+    def close(self) -> None:
+        self._mesh.close()
