@@ -1,0 +1,51 @@
+"""Lip rendering via a vectorized alpha mask (numpy/OpenCV)."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .config import RenderConfig
+from .shades import Shade
+from .tracking import LIP_INNER, LIP_OUTER
+
+
+def _polygon(landmarks: np.ndarray, idx: list[int], w: int, h: int) -> np.ndarray:
+    return (landmarks[idx] * (w, h)).astype(np.int32)
+
+
+def build_lip_mask(landmarks: np.ndarray, w: int, h: int, blur_px: int) -> np.ndarray:
+    """Float mask in [0, 1]: outer lip filled, mouth opening cut out, edges feathered."""
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillPoly(mask, [_polygon(landmarks, LIP_OUTER, w, h)], 255)
+    cv2.fillPoly(mask, [_polygon(landmarks, LIP_INNER, w, h)], 0)
+    k = blur_px | 1  # kernel must be odd
+    return cv2.GaussianBlur(mask, (k, k), 0).astype(np.float32) / 255.0
+
+
+def _gloss(landmarks: np.ndarray, w: int, h: int, cfg: RenderConfig) -> np.ndarray:
+    top, bottom = landmarks[0], landmarks[17]
+    left, right = landmarks[61], landmarks[291]
+    cx = int((left[0] + right[0]) / 2 * w)
+    cy = int((top[1] + bottom[1]) / 2 * h * 0.88)
+    lip_h = max(1.0, abs(bottom[1] - top[1]) * h)
+    sigma = max(1.0, lip_h * cfg.gloss_blur_frac)
+    blob = np.zeros((h, w), np.float32)
+    cv2.circle(blob, (cx, cy), max(1, int(sigma)), 1.0, -1)
+    blob = cv2.GaussianBlur(blob, (0, 0), sigma)
+    return blob / max(blob.max(), 1e-6)
+
+
+def apply_lipstick(
+    frame_bgr: np.ndarray, landmarks: np.ndarray, shade: Shade, cfg: RenderConfig
+) -> np.ndarray:
+    h, w = frame_bgr.shape[:2]
+    lips = build_lip_mask(landmarks, w, h, cfg.mask_blur_px)
+
+    color = np.empty_like(frame_bgr, dtype=np.float32)
+    color[:] = shade.bgr
+    alpha = (lips * shade.opacity)[..., None]
+    out = frame_bgr.astype(np.float32) * (1 - alpha) + color * alpha
+
+    gloss_alpha = (lips * _gloss(landmarks, w, h, cfg) * cfg.gloss_strength)[..., None]
+    out = out * (1 - gloss_alpha) + 255.0 * gloss_alpha
+    return np.clip(out, 0, 255).astype(np.uint8)
